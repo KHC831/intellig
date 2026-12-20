@@ -35,7 +35,6 @@ import {
   FAVORITE_BRANCHES_STATE_KEY,
   IBranchPopupSettings,
   IBranchQuickPickItem,
-  RECENT_BRANCHES_MAX,
   buildBranchPopupHeaderButtons,
   buildLocalBranchActionMenu,
   buildRemoteBranchActionMenu,
@@ -46,8 +45,13 @@ import {
   formatBranchLabel,
   readBranchPopupSettings,
   updateFavoritesList,
-  updateRecentLru,
 } from '../../../src/branches/BranchPopup';
+import {
+  RECENT_BRANCHES_MAX,
+  recentBranchesForRepo,
+  updateRecentLru,
+  withRecordedCheckout,
+} from '../../../src/branches/recentBranches';
 import { BranchTreeProvider } from '../../../src/branches/BranchTreeProvider';
 import { InMemoryFavoritesStore as ProductionInMemoryFavoritesStore } from '../../../src/branches/favoritesStore';
 import { createMockGitService, attachedRepo } from '../../mocks/mockGitService';
@@ -162,6 +166,59 @@ describe('BranchPopup — updateRecentLru', () => {
   it('handles empty input', () => {
     const next = updateRecentLru([], 'x');
     assert.deepStrictEqual(next, ['x']);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Recent LRU root-spelling tolerance (#95)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('BranchPopup — recent LRU root spelling tolerance (#95)', () => {
+  // Pre-#95 recents are keyed by git's uppercase-drive root spelling;
+  // post-#95 lookups use the canonical lowercase-drive root. The Recent
+  // section must not empty out on upgrade.
+  it('reads recents saved under the uppercase-drive spelling', () => {
+    const map = { 'D:\\repo': ['feature/login', 'develop'] };
+    assert.deepStrictEqual(recentBranchesForRepo(map, 'd:\\repo'), ['feature/login', 'develop']);
+  });
+
+  it('prefers the exact key when both spellings exist', () => {
+    const map = { 'D:\\repo': ['old'], 'd:\\repo': ['new'] };
+    assert.deepStrictEqual(recentBranchesForRepo(map, 'd:\\repo'), ['new']);
+  });
+
+  it('returns empty for an unknown repo', () => {
+    assert.deepStrictEqual(recentBranchesForRepo({ 'D:\\repo': ['a'] }, 'd:\\other'), []);
+  });
+
+  it('keeps path-body case significant (L14)', () => {
+    assert.deepStrictEqual(recentBranchesForRepo({ 'D:\\Repo': ['a'] }, 'd:\\repo'), []);
+  });
+
+  it('recordCheckout carries old-spelling recents over and drops the old key', () => {
+    const map = { 'D:\\repo': ['develop', 'main'], '/work/other': ['x'] };
+    const next = withRecordedCheckout(map, 'd:\\repo', 'feature/login');
+    assert.deepStrictEqual(
+      { ...next },
+      {
+        '/work/other': ['x'],
+        'd:\\repo': ['feature/login', 'develop', 'main'],
+      }
+    );
+    assert.deepStrictEqual(
+      map,
+      { 'D:\\repo': ['develop', 'main'], '/work/other': ['x'] },
+      'input map not mutated'
+    );
+  });
+
+  it('recordCheckout on a fresh repo starts a new LRU', () => {
+    assert.deepStrictEqual(
+      { ...withRecordedCheckout({}, 'd:\\repo', 'main') },
+      {
+        'd:\\repo': ['main'],
+      }
+    );
   });
 });
 

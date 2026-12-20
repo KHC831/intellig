@@ -1,6 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { INTERNAL_IGNORED_FOLDERS } from '../repoScan';
+import { canonicalRepoRootPath, isWindowsPathSpelling } from '../../utils/normalizeRepoPath';
 
 /**
  * Stateless repository-topology helpers extracted from the {@link GitService}
@@ -12,6 +13,24 @@ import { INTERNAL_IGNORED_FOLDERS } from '../repoScan';
  */
 
 /**
+ * Path implementation matching the SPELLING of the inputs (#95): a
+ * Windows-spelled root (`c:\work`) needs win32 relative/sep math even
+ * when this runs (or is unit-tested) on POSIX, where `path.relative`
+ * would treat the whole backslash string as one segment. Both inputs
+ * are canonicalized first so drive-letter/UNC case cannot split
+ * identity. POSIX spellings keep host semantics.
+ */
+function spellingPathImpl(
+  a: string,
+  b: string
+): { impl: Pick<typeof path, 'relative' | 'isAbsolute' | 'sep'>; a: string; b: string } {
+  const ca = canonicalRepoRootPath(a);
+  const cb = canonicalRepoRootPath(b);
+  const impl = isWindowsPathSpelling(ca) || isWindowsPathSpelling(cb) ? path.win32 : path;
+  return { impl, a: ca, b: cb };
+}
+
+/**
  * True when `candidate` is `rootPath` itself OR a path-child of `rootPath`.
  *
  * Uses `path.relative` rather than string `startsWith(rootPath + sep)` so
@@ -21,17 +40,18 @@ import { INTERNAL_IGNORED_FOLDERS } from '../repoScan';
  * different drive on Windows.
  */
 export function isPathInsideOrEqual(rootPath: string, candidate: string): boolean {
-  if (candidate === rootPath) {
+  const { impl, a, b } = spellingPathImpl(rootPath, candidate);
+  if (b === a) {
     return true;
   }
-  const rel = path.relative(rootPath, candidate); // pathspec-guard-allow: containment check, not a git pathspec
-  // path.relative returns '..' or starts with '..' + sep when candidate
+  const rel = impl.relative(a, b); // pathspec-guard-allow: containment check, not a git pathspec
+  // relative returns '..' or starts with '..' + sep when candidate
   // is OUTSIDE rootPath; absolute path means different drive on Windows.
-  if (rel.length === 0 || rel === '..' || rel.startsWith('..' + path.sep)) {
+  if (rel.length === 0 || rel === '..' || rel.startsWith('..' + impl.sep)) {
     return false;
   }
   // Defense against Windows absolute-path pivot (different drive).
-  if (path.isAbsolute(rel)) {
+  if (impl.isAbsolute(rel)) {
     return false;
   }
   return true;
@@ -114,15 +134,16 @@ export function resolveCommonGitDir(repoRoot: string): string {
 
 /**
  * Given the fsPath of a created `.git/` directory, return the repo root that
- * owns it (its parent directory), or `undefined` when no usable parent exists
- * (the separator is at the start or absent).
+ * owns it (its parent directory) in canonical root spelling (#95), or
+ * `undefined` when no usable parent exists (the separator is at the start
+ * or absent).
  */
 export function repoRootFromGitDir(gitDirFsPath: string): string | undefined {
   const lastSep = Math.max(gitDirFsPath.lastIndexOf('/'), gitDirFsPath.lastIndexOf('\\'));
   if (lastSep <= 0) {
     return undefined;
   }
-  return gitDirFsPath.slice(0, lastSep);
+  return canonicalRepoRootPath(gitDirFsPath.slice(0, lastSep));
 }
 
 /**
@@ -141,13 +162,14 @@ export function isNewRepoPathIgnored(
   repoParentDir: string,
   userIgnored: string[]
 ): boolean {
-  const rel = path.relative(folderPath, repoParentDir); // pathspec-guard-allow: containment check, not a git pathspec
-  if (rel.length > 0 && (rel === '..' || rel.startsWith('..' + path.sep))) {
+  const { impl, a, b } = spellingPathImpl(folderPath, repoParentDir);
+  const rel = impl.relative(a, b); // pathspec-guard-allow: containment check, not a git pathspec
+  if (rel.length > 0 && (rel === '..' || rel.startsWith('..' + impl.sep))) {
     // The created `.git/` is OUTSIDE the watched folder. This shouldn't
     // happen given the RelativePattern glob, but defend against it.
     return true;
   }
-  if (path.isAbsolute(rel)) {
+  if (impl.isAbsolute(rel)) {
     // Different drive on Windows — also outside the watched folder.
     return true;
   }
@@ -180,7 +202,8 @@ export function isNewRepoBeyondScanDepth(
   if (maxDepth === -1) {
     return false;
   }
-  const rel = path.relative(folderPath, repoParentDir); // pathspec-guard-allow: containment check, not a git pathspec
+  const { impl, a, b } = spellingPathImpl(folderPath, repoParentDir);
+  const rel = impl.relative(a, b); // pathspec-guard-allow: containment check, not a git pathspec
   const depth = rel.split(/[/\\]/).filter((s) => s.length > 0).length;
   return depth > maxDepth;
 }

@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { canonicalizeFsPath } from '../utils/repoRelativePath';
+import { canonicalRepoRootPath, deepestOwningRepoRoot } from '../utils/normalizeRepoPath';
 import {
   IGitService,
   IGitServiceCli,
@@ -456,10 +457,10 @@ export class GitService
         // repository picker until window reload. Reconciling against the live
         // folder set makes the removal authoritative.
         const presentFolders = new Set(
-          (vscode.workspace.workspaceFolders ?? []).map((f) => path.normalize(f.uri.fsPath))
+          (vscode.workspace.workspaceFolders ?? []).map((f) => canonicalRepoRootPath(f.uri.fsPath))
         );
         for (const folder of event.removed) {
-          if (presentFolders.has(path.normalize(folder.uri.fsPath))) {
+          if (presentFolders.has(canonicalRepoRootPath(folder.uri.fsPath))) {
             continue;
           }
           this.removeRepositoryWatcher(folder.uri.fsPath);
@@ -548,7 +549,7 @@ export class GitService
    * same root deadlocks — compose the whole sequence into one callback.
    */
   withIndexLock<T>(rootPath: string, fn: () => Promise<T>): Promise<T> {
-    return this._indexQueue.withLock(rootPath, fn);
+    return this._indexQueue.withLock(canonicalRepoRootPath(rootPath), fn);
   }
 
   // ============================================
@@ -595,9 +596,11 @@ export class GitService
     if (!rootPath) {
       return undefined;
     }
+    // #95: canonicalize before map keying (see canonicalRepoRootPath).
+    const canonicalRoot = canonicalRepoRootPath(rootPath);
 
     // Check if we have this root cached
-    const cachedRoot = this.getCachedRepository(rootPath);
+    const cachedRoot = this.getCachedRepository(canonicalRoot);
     if (cachedRoot) {
       return cachedRoot;
     }
@@ -610,7 +613,7 @@ export class GitService
     // upstream / rev-list / status / remote), and N concurrent storms saturate
     // the CPU and starve the graph's `git log`. `_reloading` already tracks the
     // in-flight load — reuse it as the coalescing slot.
-    const inFlight = this._reloading.get(rootPath);
+    const inFlight = this._reloading.get(canonicalRoot);
     if (inFlight) {
       return inFlight;
     }
@@ -625,7 +628,7 @@ export class GitService
     // test's afterEach and resurrect a stale `_repositories` cache entry
     // pointing at a deleted directory. See
     // `gitServiceDrainPendingReloads.test.ts`.
-    return this._enrollReload(rootPath, this.loadRepository(rootPath));
+    return this._enrollReload(canonicalRoot, this.loadRepository(canonicalRoot));
   }
 
   /**
@@ -662,7 +665,7 @@ export class GitService
    * watcher's eventual reload picks up the change.
    */
   async reloadRepository(repo: IRepository): Promise<IRepository | undefined> {
-    const rootPath = repo.rootUri.fsPath;
+    const rootPath = canonicalRepoRootPath(repo.rootUri.fsPath);
     // A repo that was REMOVED (workspace folder removed, teardown) must not
     // be re-discovered by a late fire-and-forget reload — that resurrects a
     // phantom into every repository picker. Tombstone check, not cache
@@ -736,7 +739,7 @@ export class GitService
     // .has(folderPath)`) misses the duplicate and stacks watchers.
     // `path.normalize` is platform-aware and cheap; on macOS/Linux it's
     // an idempotent no-op for already-canonical paths.
-    const folderPath = this._repoScanPath.normalize(rawFolderPath);
+    const folderPath = canonicalRepoRootPath(this._repoScanPath.normalize(rawFolderPath));
     const maxDepth = readConfig('repositoryScanMaxDepth');
     const ignoredFolders = readConfig('repositoryScanIgnoredFolders');
 
@@ -762,7 +765,7 @@ export class GitService
         ),
     });
 
-    for (const root of repoRoots) {
+    for (const root of repoRoots.map(canonicalRepoRootPath)) {
       if (!this._repositories.has(root)) {
         // Enroll into `_reloading` so drain paths see this in-flight load.
         // `loadRepository` installs the watcher + fires `onDidChangeRepository`
@@ -816,7 +819,8 @@ export class GitService
    *
    * @param folderPath - Workspace folder to watch.
    */
-  private setupNewRepoWatcher(folderPath: string): void {
+  private setupNewRepoWatcher(rawFolderPath: string): void {
+    const folderPath = canonicalRepoRootPath(rawFolderPath);
     if (this._newRepoWatchers.has(folderPath) || this._disposed) {
       return;
     }
@@ -916,7 +920,8 @@ export class GitService
    * @param rootPath - The repository root path
    * @returns The repository
    */
-  private async loadRepository(rootPath: string): Promise<IRepository> {
+  private async loadRepository(rawRootPath: string): Promise<IRepository> {
+    const rootPath = canonicalRepoRootPath(rawRootPath);
     const options: IGitCommandOptions = { cwd: rootPath };
     // Snapshot the removal counter at entry; if the root is torn down while
     // this load is in flight, the post-await guard below skips the cache-write
@@ -1156,7 +1161,7 @@ export class GitService
    * @returns The cached repository, or undefined
    */
   private getCachedRepository(path: string): IRepository | undefined {
-    const cached = this._repositories.get(path);
+    const cached = this._repositories.get(canonicalRepoRootPath(path));
     if (cached && Date.now() - cached.lastUpdated < GitService.CACHE_TTL) {
       return cached.repository;
     }
@@ -1178,22 +1183,12 @@ export class GitService
    * through to the rev-parse + reload path, which refreshes it.
    */
   private findOwningRepository(filePath: string): IRepository | undefined {
-    const target = canonicalizeFsPath(filePath);
-    let best: IRepository | undefined;
-    let bestLen = -1;
-    for (const [, cache] of this._repositories) {
-      if (Date.now() - cache.lastUpdated >= GitService.CACHE_TTL) {
-        continue;
-      }
-      const root = canonicalizeFsPath(cache.repository.rootUri.fsPath);
-      if (target === root || target.startsWith(root + path.sep)) {
-        if (root.length > bestLen) {
-          best = cache.repository;
-          bestLen = root.length;
-        }
-      }
-    }
-    return best;
+    const fresh = [...this._repositories.values()].filter(
+      (cache) => Date.now() - cache.lastUpdated < GitService.CACHE_TTL
+    );
+    const roots = fresh.map((cache) => cache.repository.rootUri.fsPath);
+    const owner = deepestOwningRepoRoot(filePath, roots, canonicalizeFsPath);
+    return fresh.find((cache) => cache.repository.rootUri.fsPath === owner)?.repository;
   }
 
   /**
@@ -1233,7 +1228,7 @@ export class GitService
    * @param rootPath - The repository root path
    */
   private invalidateCache(rootPath: string): void {
-    const cached = this._repositories.get(rootPath);
+    const cached = this._repositories.get(canonicalRepoRootPath(rootPath));
     if (cached) {
       cached.lastUpdated = 0;
     }
@@ -1255,7 +1250,8 @@ export class GitService
    *
    * @param rootPath - The repository root path
    */
-  private setupRepositoryWatcher(rootPath: string): void {
+  private setupRepositoryWatcher(rawRootPath: string): void {
+    const rootPath = canonicalRepoRootPath(rawRootPath);
     if (this._fileWatchers.has(rootPath)) {
       return;
     }
@@ -1490,9 +1486,10 @@ export class GitService
    * reacting to future file changes.
    */
   private async _performDebouncedRefresh(
-    rootPath: string,
+    rawRootPath: string,
     lane: 'repository' | 'workingTree' = 'repository'
   ): Promise<void> {
+    const rootPath = canonicalRepoRootPath(rawRootPath);
     // Re-check the dispose latch at the start of the async tail — the timer
     // callback that scheduled us may have won the race against dispose().
     if (this._disposed) {
@@ -1555,7 +1552,8 @@ export class GitService
    * @internal — called by every load path (`getRepository`,
    * `discoverRepository`, `reloadRepository`, `_performDebouncedRefresh`).
    */
-  private _enrollReload(rootPath: string, p: Promise<IRepository>): Promise<IRepository> {
+  private _enrollReload(rawRootPath: string, p: Promise<IRepository>): Promise<IRepository> {
+    const rootPath = canonicalRepoRootPath(rawRootPath);
     this._reloading.set(rootPath, p);
     void p.finally(() => {
       // Only clear if our entry is still the live one — a later writer may
@@ -1596,7 +1594,8 @@ export class GitService
    *
    * @param rootPath - The repository root path
    */
-  private removeRepositoryWatcher(rootPath: string): void {
+  private removeRepositoryWatcher(rawRootPath: string): void {
+    const rootPath = canonicalRepoRootPath(rawRootPath);
     // (lifecycle leak): the workspace
     // folder path was always identical to the repo root path, so a single
     // exact-match cleanup sufficed. With nested-repo
@@ -2628,7 +2627,9 @@ export class GitService
   // ============================================
 
   getStatus(repo: IRepository): Promise<IFileStatus[]> {
-    return this._statusWalks.run(repo.rootUri.fsPath, () => this._statusYieldingToLog(repo));
+    return this._statusWalks.run(canonicalRepoRootPath(repo.rootUri.fsPath), () =>
+      this._statusYieldingToLog(repo)
+    );
   }
 
   /**

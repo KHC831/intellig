@@ -145,6 +145,44 @@ describe('persistedState', () => {
     );
   });
 
+  describe('legacy keys (pre-#95 root spelling migration)', () => {
+    const LEGACY_SLOT: PersistedSlot<string[]> = {
+      key: 'test.strings:d:\\repo',
+      legacyKeys: ['test.strings:D:\\repo'],
+      version: 1,
+      validate: readStringArray,
+    };
+
+    it('loads from a legacy key when the primary key is absent', () => {
+      const state = new FakeMemento();
+      void state.update('test.strings:D:\\repo', { v: 1, data: ['old'] });
+      assert.deepStrictEqual(loadPersisted(state, LEGACY_SLOT), ['old']);
+    });
+
+    it('prefers the primary key over a legacy key', () => {
+      const state = new FakeMemento();
+      void state.update('test.strings:D:\\repo', { v: 1, data: ['old'] });
+      void state.update('test.strings:d:\\repo', { v: 1, data: ['new'] });
+      assert.deepStrictEqual(loadPersisted(state, LEGACY_SLOT), ['new']);
+    });
+
+    it('save writes the primary key and clears legacy keys', async () => {
+      const state = new FakeMemento();
+      void state.update('test.strings:D:\\repo', { v: 1, data: ['old'] });
+      await savePersisted(state, LEGACY_SLOT, ['new']);
+      assert.deepStrictEqual(state.peek('test.strings:d:\\repo'), { v: 1, data: ['new'] });
+      assert.strictEqual(state.peek('test.strings:D:\\repo'), undefined, 'legacy key converged');
+    });
+
+    it('clearing a slot clears legacy keys too', async () => {
+      const state = new FakeMemento();
+      void state.update('test.strings:D:\\repo', { v: 1, data: ['old'] });
+      await savePersisted(state, LEGACY_SLOT, undefined);
+      assert.strictEqual(loadPersisted(state, LEGACY_SLOT), undefined);
+      assert.strictEqual(state.peek('test.strings:D:\\repo'), undefined);
+    });
+  });
+
   describe('two-slot cross-store composition (favorites migration shape)', () => {
     const CURRENT_SLOT: PersistedSlot<string[]> = {
       key: 'test.fav.current',

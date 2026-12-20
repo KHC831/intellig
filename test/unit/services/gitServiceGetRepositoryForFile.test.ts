@@ -23,6 +23,7 @@ import { okAsync, errAsync, ResultAsync } from 'neverthrow';
 import { GitService } from '../../../src/git-core/GitService';
 import { GitError, SpawnFailedError } from '../../../src/git-core/errors';
 import { Uri } from '../../mocks/vscode';
+import { canonicalRepoRootPath } from '../../../src/utils/normalizeRepoPath';
 
 class RecordingGitCli {
   /** Every cwd passed to getRepositoryRoot — used to assert none is a file. */
@@ -104,7 +105,11 @@ describe('GitService.getRepository resolves a file path to its repo', () => {
     const resolved = await gitService.getRepository(fileUri);
 
     assert.ok(resolved, 'getRepository must discover the repo for an uncached file');
-    assert.strictEqual(resolved?.rootUri.fsPath, tmpRoot, 'resolves to the temp repo root');
+    assert.strictEqual(
+      resolved?.rootUri.fsPath,
+      canonicalRepoRootPath(tmpRoot),
+      'resolves to the temp repo root'
+    );
     for (const cwd of cli.rootCwds) {
       assert.ok(fs.statSync(cwd).isDirectory(), `git cwd must be a directory, got file: ${cwd}`);
     }
@@ -124,7 +129,7 @@ describe('GitService.getRepository resolves a file path to its repo', () => {
     const resolved = await gitService.getRepository(fileUri);
 
     assert.ok(resolved, 'still resolves, via the reload path');
-    assert.strictEqual(resolved?.rootUri.fsPath, tmpRoot);
+    assert.strictEqual(resolved?.rootUri.fsPath, canonicalRepoRootPath(tmpRoot));
     // The stale ancestor entry must be ignored, so a rev-parse fires to refresh.
     assert.ok(
       cli.rootCwds.length > 0,

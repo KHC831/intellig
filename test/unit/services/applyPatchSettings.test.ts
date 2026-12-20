@@ -87,6 +87,25 @@ describe('validateApplyPatchSettings', () => {
       'repo B starts from the defaults'
     );
   });
+
+  it('loads settings saved under the pre-#95 uppercase-drive root key', async () => {
+    // Pre-#95 the slot key embedded git's uppercase-drive root spelling;
+    // post-#95 the canonical root is lowercase-drive. Settings must
+    // survive the upgrade, then converge onto the canonical key.
+    const memento = makeMemento();
+    const settings: IApplyPatchSettings = { stripLevel: 2, useAm: true };
+    memento.store.set('intellig.patch.applySettings:D:\\repo', { v: 1, data: settings });
+
+    assert.deepStrictEqual(loadPersisted(memento, applyPatchSettingsSlot('d:\\repo')), settings);
+
+    await savePersisted(memento, applyPatchSettingsSlot('d:\\repo'), settings);
+    assert.strictEqual(
+      memento.store.get('intellig.patch.applySettings:D:\\repo'),
+      undefined,
+      'legacy key cleared on save'
+    );
+    assert.deepStrictEqual(loadPersisted(memento, applyPatchSettingsSlot('d:\\repo')), settings);
+  });
 });
 
 /**

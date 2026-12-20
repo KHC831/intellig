@@ -22,6 +22,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { okAsync, errAsync, ResultAsync } from 'neverthrow';
 import { GitService } from '../../../src/git-core/GitService';
+import { canonicalRepoRootPath } from '../../../src/utils/normalizeRepoPath';
 import { GitError, SpawnFailedError } from '../../../src/git-core/errors';
 import { wireAvailableRepositorySync } from '../../../src/registration/wiring';
 import type { IAvailableRepositoriesProvider } from '../../../src/registration/wiring';
@@ -98,7 +99,7 @@ describe('GitService.invalidateCache preserves repository membership', () => {
 
     const roots = gitService.getRepositories().map((r) => r.rootUri.fsPath);
     assert.ok(
-      roots.includes(root),
+      roots.includes(canonicalRepoRootPath(root)),
       'getRepositories() membership must survive invalidateCache — only removeRepositoryWatcher drops a repo'
     );
   });
@@ -139,12 +140,12 @@ describe('GitService.invalidateCache preserves repository membership', () => {
     await gitService.reloadRepository(repoB);
 
     assert.ok(
-      gitService.getRepositories().some((r) => r.rootUri.fsPath === rootA),
+      gitService.getRepositories().some((r) => r.rootUri.fsPath === canonicalRepoRootPath(rootA)),
       'A must remain in getRepositories() while B reloads'
     );
     for (const list of setCalls) {
       assert.ok(
-        list.includes(rootA),
+        list.includes(canonicalRepoRootPath(rootA)),
         `setAvailableRepositories must never push a list missing A, got: ${JSON.stringify(list)}`
       );
     }

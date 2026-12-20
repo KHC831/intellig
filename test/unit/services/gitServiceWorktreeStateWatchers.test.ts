@@ -14,6 +14,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { GitService } from '../../../src/git-core/GitService';
+import { canonicalRepoRootPath } from '../../../src/utils/normalizeRepoPath';
 import { Uri, getCreatedFileSystemWatchers, RelativePattern } from '../../mocks/vscode';
 import { SCRATCH_ROOT } from '../../helpers/scratchRoot';
 
@@ -43,14 +44,14 @@ describe('GitService — per-worktree state watchers', () => {
 
   /** Active watchers rooted at a worktree's own folder. */
   function worktreeWatchers(name: string): ReturnType<typeof getCreatedFileSystemWatchers> {
-    const base = Uri.file(worktreeDir(name)).fsPath;
+    const base = canonicalRepoRootPath(worktreeDir(name));
     return getCreatedFileSystemWatchers().filter(
       (w) => w._pattern instanceof RelativePattern && w._pattern.base === base
     );
   }
 
   function headWatcher(): ReturnType<typeof getCreatedFileSystemWatchers>[number] {
-    const base = Uri.file(path.join(root, '.git')).fsPath;
+    const base = canonicalRepoRootPath(path.join(root, '.git'));
     const found = getCreatedFileSystemWatchers().find(
       (w) =>
         w._pattern instanceof RelativePattern &&
@@ -84,11 +85,14 @@ describe('GitService — per-worktree state watchers', () => {
   it('a lock written in a worktree folder schedules a repository refresh', () => {
     fs.mkdirSync(worktreeDir('wt-a'), { recursive: true });
     surface.setupRepositoryWatcher(root);
-    assert.ok(!surface._refreshTimers.has(root));
+    assert.ok(!surface._refreshTimers.has(canonicalRepoRootPath(root)));
 
     worktreeWatchers('wt-a')[0]._fireCreate(Uri.file(path.join(worktreeDir('wt-a'), 'locked')));
 
-    assert.ok(surface._refreshTimers.has(root), 'the lock schedules a refresh');
+    assert.ok(
+      surface._refreshTimers.has(canonicalRepoRootPath(root)),
+      'the lock schedules a refresh'
+    );
   });
 
   it('stops watching a removed worktree, and stops them all on dispose', () => {

@@ -11,6 +11,7 @@ import {
   readStringArray,
   type PersistedSlot,
 } from '../utils/persistedState';
+import { sameRepoRoot } from '../utils/normalizeRepoPath';
 
 /**
  * Memento key under which favorite refs are persisted.
@@ -98,7 +99,12 @@ export function favoritesRepoPath(repo: IRepository | undefined): string {
  * (git4idea `BranchStorage.add/remove/contains` resolve their target by
  * strict `repoPath` equality — platform/dvcs-impl/shared/src/com/intellij/
  * dvcs/branch/BranchStorage.kt `find()`), so a mutation in one root never
- * rewrites another root's entry.
+ * rewrites another root's entry. Equality is by canonical root identity
+ * ({@link sameRepoRoot}), not raw spelling: entries persisted before #95
+ * carry git's uppercase-drive spelling and must keep matching the
+ * canonical root — on read so stars survive the upgrade, on write so
+ * un-starring actually removes the old-spelling entry instead of leaving
+ * it to resurrect.
  */
 function matchesExact(
   ref: IFavoriteRef,
@@ -106,7 +112,7 @@ function matchesExact(
   repoPath: string,
   name: string
 ): boolean {
-  return ref.type === type && ref.name === name && ref.repoPath === repoPath;
+  return ref.type === type && ref.name === name && sameRepoRoot(ref.repoPath, repoPath);
 }
 
 /**
@@ -212,7 +218,7 @@ abstract class FavoritesStoreBase implements IFavoritesStore {
     const state = this._load();
     const candidates = new Set<string>(PREDEFINED_FAVORITES[type]);
     for (const ref of state.favorites) {
-      if (ref.type === type && (ref.repoPath === repoPath || ref.repoPath === '')) {
+      if (ref.type === type && (sameRepoRoot(ref.repoPath, repoPath) || ref.repoPath === '')) {
         candidates.add(ref.name);
       }
     }

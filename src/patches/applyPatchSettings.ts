@@ -9,6 +9,7 @@
 
 import { sanitizeGitError } from '../git-core/gitError';
 import type { PersistedSlot } from '../utils/persistedState';
+import { canonicalRepoRootPath, legacyRootSpellings } from '../utils/normalizeRepoPath';
 import type { IApplyPatchResult } from './interfaces/IPatchService';
 import { validateStripLevel } from './applyPatchValidation';
 import { validateBaseDir } from './PatchService';
@@ -72,8 +73,14 @@ export function validateApplyPatchSettings(
  * A's subdirectory while applying into repo B.
  */
 export function applyPatchSettingsSlot(repoRoot: string): PersistedSlot<IApplyPatchSettings> {
+  // Key by canonical root (#95); legacyKeys reach settings saved under
+  // the pre-canonical uppercase-drive spelling so they survive upgrade.
+  const canonical = canonicalRepoRootPath(repoRoot);
   return {
-    key: `intellig.patch.applySettings:${repoRoot}`,
+    key: `intellig.patch.applySettings:${canonical}`,
+    legacyKeys: legacyRootSpellings(canonical).map(
+      (spelling) => `intellig.patch.applySettings:${spelling}`
+    ),
     version: 1,
     validate: (raw: unknown) => validateApplyPatchSettings(raw, repoRoot),
   };

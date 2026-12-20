@@ -36,6 +36,13 @@ export type PersistedSlot<T> = {
   readonly validate: (raw: unknown) => T | undefined;
   /** Optional encode for non-JSON values (e.g. Date → ISO). Default: identity. */
   readonly serialize?: (value: T) => unknown;
+  /**
+   * Earlier keys this slot's state may live under (e.g. a key embedding a
+   * pre-#95 uppercase-drive repo root). Load falls back to them in order
+   * when the primary key holds nothing valid; save writes the primary key
+   * and clears them, so stored state converges onto the current key.
+   */
+  readonly legacyKeys?: readonly string[];
 };
 
 /**
@@ -62,30 +69,41 @@ function isEnvelope(v: unknown): v is Envelope {
  * version, so existing users keep their state on first run after this ships.
  */
 export function loadPersisted<T>(state: MementoLike, slot: PersistedSlot<T>): T | undefined {
-  const stored = state.get<unknown>(slot.key);
-  if (stored === undefined) {
-    return undefined;
-  }
-  if (isEnvelope(stored)) {
-    if (stored.v !== slot.version) {
-      return undefined; // shape changed → drop
+  for (const key of [slot.key, ...(slot.legacyKeys ?? [])]) {
+    const stored = state.get<unknown>(key);
+    if (stored === undefined) {
+      continue;
     }
-    return slot.validate(stored.data);
+    const value = isEnvelope(stored)
+      ? stored.v === slot.version
+        ? slot.validate(stored.data)
+        : undefined // shape changed → drop
+      : slot.validate(stored); // legacy bare value = current version
+    if (value !== undefined) {
+      return value;
+    }
   }
-  return slot.validate(stored); // legacy bare value = current version
+  return undefined;
 }
 
-/** Save a slot (wrapped in the version envelope); undefined clears the slot. */
-export function savePersisted<T>(
+/**
+ * Save a slot (wrapped in the version envelope); undefined clears the slot.
+ * Legacy keys are cleared either way so state converges onto the primary key.
+ */
+export async function savePersisted<T>(
   state: MementoLike,
   slot: PersistedSlot<T>,
   value: T | undefined
-): Thenable<void> {
+): Promise<void> {
   if (value === undefined) {
-    return state.update(slot.key, undefined);
+    await state.update(slot.key, undefined);
+  } else {
+    const data = slot.serialize ? slot.serialize(value) : value;
+    await state.update(slot.key, { v: slot.version, data } satisfies Envelope);
   }
-  const data = slot.serialize ? slot.serialize(value) : value;
-  return state.update(slot.key, { v: slot.version, data } satisfies Envelope);
+  for (const legacyKey of slot.legacyKeys ?? []) {
+    await state.update(legacyKey, undefined);
+  }
 }
 
 // ─── Shared field-reader validators (folded from logFilterStorage) ───────────

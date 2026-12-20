@@ -11,7 +11,13 @@
 
 import * as assert from 'assert';
 import { Uri } from '../../mocks/vscode';
-import { normalizeRepoPath, normalizeRepoPathString } from '../../../src/utils/normalizeRepoPath';
+import {
+  canonicalRepoRootPath,
+  legacyRootSpellings,
+  normalizeRepoPath,
+  normalizeRepoPathString,
+  sameRepoRoot,
+} from '../../../src/utils/normalizeRepoPath';
 
 describe('normalizeRepoPath', () => {
   describe('Windows drive-letter case (L14)', () => {
@@ -78,5 +84,74 @@ describe('normalizeRepoPath', () => {
       const uri = Uri.file('/home/user/repo');
       assert.strictEqual(normalizeRepoPath(uri), normalizeRepoPathString(uri.fsPath));
     });
+  });
+});
+
+describe('canonicalRepoRootPath adversarial inputs (CodeQL ReDoS)', () => {
+  it('strips a long POSIX trailing-slash run', () => {
+    assert.strictEqual(canonicalRepoRootPath('/work/repo' + '/'.repeat(10000)), '/work/repo');
+  });
+
+  it('collapses an all-slashes POSIX path to the root', () => {
+    assert.strictEqual(canonicalRepoRootPath('/'.repeat(10000)), '/');
+  });
+
+  it('leaves a long leading-slash POSIX path untouched', () => {
+    const p = '/'.repeat(10000) + 'repo';
+    assert.strictEqual(canonicalRepoRootPath(p), p);
+  });
+
+  it('folds UNC server/share case across a long separator-run body', () => {
+    const body = '\\seg'.repeat(5000);
+    assert.strictEqual(
+      canonicalRepoRootPath('\\\\Server\\Share' + body),
+      '\\\\server\\share' + body
+    );
+  });
+
+  it('pins server-only UNC behavior (win32.normalize collapses to rooted path)', () => {
+    // Pre-existing behavior, unchanged by the ReDoS fix: a UNC spelling
+    // with no share is not a repo root, and win32.normalize renders it
+    // as the rooted path \Server.
+    assert.strictEqual(canonicalRepoRootPath('\\\\Server'), '\\Server');
+  });
+});
+
+describe('sameRepoRoot', () => {
+  it('matches drive-letter case and slash flavor variants', () => {
+    assert.strictEqual(sameRepoRoot('D:\\repo', 'd:\\repo'), true);
+    assert.strictEqual(sameRepoRoot('D:/repo', 'd:\\repo'), true);
+    assert.strictEqual(sameRepoRoot('D:\\repo\\', 'd:\\repo'), true);
+  });
+
+  it('matches UNC server/share case variants', () => {
+    assert.strictEqual(sameRepoRoot('\\\\Server\\Share\\repo', '\\\\server\\share\\repo'), true);
+  });
+
+  it('keeps path-body case significant', () => {
+    assert.strictEqual(sameRepoRoot('D:\\Repo', 'd:\\repo'), false);
+    assert.strictEqual(sameRepoRoot('/work/Repo', '/work/repo'), false);
+  });
+
+  it('distinguishes different roots and the empty bucket', () => {
+    assert.strictEqual(sameRepoRoot('d:\\repo', 'd:\\other'), false);
+    assert.strictEqual(sameRepoRoot('', ''), true);
+    assert.strictEqual(sameRepoRoot('', 'd:\\repo'), false);
+  });
+});
+
+describe('legacyRootSpellings', () => {
+  it('returns the uppercase-drive spelling for a canonical drive root', () => {
+    assert.deepStrictEqual(legacyRootSpellings('d:\\repo'), ['D:\\repo']);
+  });
+
+  it('returns the lowercase-drive spelling for an uppercase root', () => {
+    assert.deepStrictEqual(legacyRootSpellings('D:\\repo'), ['d:\\repo']);
+  });
+
+  it('returns nothing for POSIX and UNC roots (no derivable legacy spelling)', () => {
+    assert.deepStrictEqual(legacyRootSpellings('/work/repo'), []);
+    assert.deepStrictEqual(legacyRootSpellings('\\\\server\\share\\repo'), []);
+    assert.deepStrictEqual(legacyRootSpellings(''), []);
   });
 });
