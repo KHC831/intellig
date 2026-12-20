@@ -11,7 +11,11 @@
 
 import * as assert from 'assert';
 import { Uri } from '../../mocks/vscode';
-import { normalizeRepoPath, normalizeRepoPathString } from '../../../src/utils/normalizeRepoPath';
+import {
+  canonicalRepoRootPath,
+  normalizeRepoPath,
+  normalizeRepoPathString,
+} from '../../../src/utils/normalizeRepoPath';
 
 describe('normalizeRepoPath', () => {
   describe('Windows drive-letter case (L14)', () => {
@@ -78,5 +82,35 @@ describe('normalizeRepoPath', () => {
       const uri = Uri.file('/home/user/repo');
       assert.strictEqual(normalizeRepoPath(uri), normalizeRepoPathString(uri.fsPath));
     });
+  });
+});
+
+describe('canonicalRepoRootPath adversarial inputs (CodeQL ReDoS)', () => {
+  it('strips a long POSIX trailing-slash run', () => {
+    assert.strictEqual(canonicalRepoRootPath('/work/repo' + '/'.repeat(10000)), '/work/repo');
+  });
+
+  it('collapses an all-slashes POSIX path to the root', () => {
+    assert.strictEqual(canonicalRepoRootPath('/'.repeat(10000)), '/');
+  });
+
+  it('leaves a long leading-slash POSIX path untouched', () => {
+    const p = '/'.repeat(10000) + 'repo';
+    assert.strictEqual(canonicalRepoRootPath(p), p);
+  });
+
+  it('folds UNC server/share case across a long separator-run body', () => {
+    const body = '\\seg'.repeat(5000);
+    assert.strictEqual(
+      canonicalRepoRootPath('\\\\Server\\Share' + body),
+      '\\\\server\\share' + body
+    );
+  });
+
+  it('pins server-only UNC behavior (win32.normalize collapses to rooted path)', () => {
+    // Pre-existing behavior, unchanged by the ReDoS fix: a UNC spelling
+    // with no share is not a repo root, and win32.normalize renders it
+    // as the rooted path \Server.
+    assert.strictEqual(canonicalRepoRootPath('\\\\Server'), '\\Server');
   });
 });

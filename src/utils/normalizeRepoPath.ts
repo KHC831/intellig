@@ -116,16 +116,31 @@ export function canonicalRepoRootPath(rootPath: string): string {
     if (win.length > 2 && win.endsWith('\\')) {
       win = win.slice(0, -1);
     }
-    const unc = /^\\\\([^\\]+)\\([^\\]+)(.*)$/.exec(win);
-    if (unc) {
-      return '\\\\' + unc[1].toLowerCase() + '\\' + unc[2].toLowerCase() + unc[3];
+    // Split \\server\share\body by hand: a regex here backtracks
+    // polynomially on adversarial separator runs (CodeQL ReDoS).
+    const rest = win.slice(2);
+    const serverEnd = rest.indexOf('\\');
+    if (serverEnd > 0) {
+      const afterServer = rest.slice(serverEnd + 1);
+      const shareEnd = afterServer.indexOf('\\');
+      const share = shareEnd === -1 ? afterServer : afterServer.slice(0, shareEnd);
+      if (share.length > 0) {
+        const body = shareEnd === -1 ? '' : afterServer.slice(shareEnd);
+        return '\\\\' + rest.slice(0, serverEnd).toLowerCase() + '\\' + share.toLowerCase() + body;
+      }
     }
     return win;
   }
 
   // POSIX: strip trailing slashes, never reducing a bare root to ''.
+  // Manual scan: /\/+$/ backtracks polynomially on long slash runs
+  // (CodeQL ReDoS).
   if (p.length > 1) {
-    p = p.replace(/\/+$/, '') || '/';
+    let end = p.length;
+    while (end > 0 && p[end - 1] === '/') {
+      end--;
+    }
+    p = end === 0 ? '/' : p.slice(0, end);
   }
   return p;
 }
