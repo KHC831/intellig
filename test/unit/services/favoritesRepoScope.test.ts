@@ -334,3 +334,99 @@ describe('favorites: menu reachability for remote refs', () => {
     );
   });
 });
+
+describe('favorites: Windows root spelling tolerance (#95)', () => {
+  // Pre-#95, rootUri.fsPath carried git's uppercase-drive spelling, so
+  // persisted entries are keyed 'D:\repo'. Post-#95 the canonical root is
+  // 'd:\repo'. Stars saved under the old spelling must keep matching —
+  // the fix must not orphan persisted state.
+  const OLD_SPELLING = 'D:\\repo';
+  const CANONICAL = 'd:\\repo';
+
+  it('matches a star saved under the uppercase-drive spelling', () => {
+    const store = createFavoritesStore(makeMemento());
+    try {
+      store.setFavorite('local', OLD_SPELLING, 'feature/login', true);
+
+      assert.strictEqual(store.isFavorite('local', CANONICAL, 'feature/login'), true);
+      assert.ok(
+        store.favoriteNames('local', CANONICAL).includes('feature/login'),
+        'favoriteNames resolves old-spelling entries too'
+      );
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('matches an exclusion saved under the uppercase-drive spelling', () => {
+    const store = createFavoritesStore(makeMemento());
+    try {
+      store.setFavorite('local', OLD_SPELLING, 'main', false);
+
+      assert.strictEqual(
+        store.isFavorite('local', CANONICAL, 'main'),
+        false,
+        'un-starred default stays un-starred across spellings'
+      );
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('un-starring under the canonical spelling removes the old-spelling entry', () => {
+    const store = createFavoritesStore(makeMemento());
+    try {
+      store.setFavorite('local', OLD_SPELLING, 'feature/login', true);
+      store.setFavorite('local', CANONICAL, 'feature/login', false);
+
+      assert.strictEqual(store.isFavorite('local', CANONICAL, 'feature/login'), false);
+      assert.strictEqual(
+        store.isFavorite('local', OLD_SPELLING, 'feature/login'),
+        false,
+        'no resurrection under the old spelling'
+      );
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('matches UNC server/share case differences', () => {
+    const store = createFavoritesStore(makeMemento());
+    try {
+      store.setFavorite('local', '\\\\Server\\Share\\repo', 'feature/login', true);
+
+      assert.strictEqual(
+        store.isFavorite('local', '\\\\server\\share\\repo', 'feature/login'),
+        true
+      );
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('keeps path-body case significant (L14)', () => {
+    const store = createFavoritesStore(makeMemento());
+    try {
+      store.setFavorite('local', 'D:\\Repo', 'feature/login', true);
+
+      assert.strictEqual(
+        store.isFavorite('local', 'd:\\repo', 'feature/login'),
+        false,
+        'only the drive letter folds; body case distinguishes roots'
+      );
+    } finally {
+      store.dispose();
+    }
+  });
+
+  it('keeps POSIX case significant', () => {
+    const store = createFavoritesStore(makeMemento());
+    try {
+      store.setFavorite('local', '/work/Repo', 'feature/login', true);
+
+      assert.strictEqual(store.isFavorite('local', '/work/repo', 'feature/login'), false);
+    } finally {
+      store.dispose();
+    }
+  });
+});

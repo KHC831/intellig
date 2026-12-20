@@ -146,6 +146,40 @@ export function canonicalRepoRootPath(rootPath: string): string {
 }
 
 /**
+ * True when two repository root spellings denote the same root under
+ * canonical identity ({@link canonicalRepoRootPath}): drive-letter
+ * case, slash flavor, redundant separators, dot segments, UNC
+ * server/share case, and extended-length prefixes fold; path-body
+ * case stays significant (L14). Persisted state keyed by a pre-#95
+ * root spelling (git's uppercase drive) must keep matching the
+ * canonical root, so stores compare keys through this instead of
+ * strict string equality.
+ */
+export function sameRepoRoot(a: string, b: string): boolean {
+  return canonicalRepoRootPath(a) === canonicalRepoRootPath(b);
+}
+
+/**
+ * Other spellings under which state for this root may have been
+ * persisted before #95 canonicalized roots — for slots whose storage
+ * key embeds the root path. Pre-#95 `rootUri.fsPath` carried git's
+ * uppercase-drive spelling, so the derivable legacy variant of a
+ * drive root is its drive-case flip. POSIX roots never changed
+ * spelling, and a UNC root's legacy server/share case cannot be
+ * derived from the canonical form, so both yield no legacy spellings.
+ */
+export function legacyRootSpellings(rootPath: string): string[] {
+  if (!/^[A-Za-z]:[\\/]/.test(rootPath)) {
+    return [];
+  }
+  const flipped =
+    rootPath[0] === rootPath[0].toLowerCase()
+      ? rootPath[0].toUpperCase() + rootPath.slice(1)
+      : rootPath[0].toLowerCase() + rootPath.slice(1);
+  return [flipped];
+}
+
+/**
  * Deepest-ancestor owner of `filePath` among `roots`, returning the
  * winning root spelling as supplied, or `undefined` when no root
  * contains the file. Windows-spelled paths compare in canonical root

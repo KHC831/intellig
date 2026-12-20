@@ -31,6 +31,7 @@ import { IGitService, IRepository, IBranch, ITag } from '../git-core/interfaces/
 import type { FavoriteRefType, IFavoritesStore } from './favoritesStore';
 import type { IIncomingOutgoing } from '../git-core/ops/IncomingOutgoingOps';
 import { resolveRepo } from '../utils/resolveRepo';
+import { recentBranchesForRepo, withRecordedCheckout } from './recentBranches';
 import { safeFireAndForget } from '../utils/safeFireAndForget';
 import { sanitizeGitError } from '../git-core/gitError';
 
@@ -83,9 +84,6 @@ export const RECENT_BRANCHES_SLOT: PersistedSlot<Record<string, string[]>> = {
   version: 1,
   validate: readRecordOfStringArrays,
 };
-
-/** Maximum number of recent branches retained in the LRU. */
-export const RECENT_BRANCHES_MAX = 5;
 
 /** Minimum sibling count before `/`-prefix auto-indent kicks in. */
 export const AUTO_INDENT_MIN_GROUP_SIZE = 3;
@@ -283,16 +281,6 @@ export function readBranchPopupSettings(): IBranchPopupSettings {
  */
 function normalizeRecentKey(branch: IBranch): string {
   return branch.name;
-}
-
-/**
- * Push a branch onto the front of a 5-entry LRU, deduplicating existing entries
- * and evicting from the tail. Pure — returns a new array.
- */
-export function updateRecentLru(existing: readonly string[], name: string): string[] {
-  const deduped = existing.filter((n) => n !== name);
-  const next = [name, ...deduped];
-  return next.slice(0, RECENT_BRANCHES_MAX);
 }
 
 /**
@@ -1052,12 +1040,10 @@ export class BranchPopup {
     if (!this._workspaceState) {
       return;
     }
-    const repoKey = repo.rootUri.fsPath;
     const all = this._readRecentMap();
-    const existing = all[repoKey] ?? [];
-    const updated = updateRecentLru(existing, normalizeRecentKey(branch));
-    all[repoKey] = updated;
-    await this._writeRecentMap(all);
+    await this._writeRecentMap(
+      withRecordedCheckout(all, repo.rootUri.fsPath, normalizeRecentKey(branch))
+    );
   }
 
   /** Read the per-repo Recent LRU map from workspaceState. */
@@ -1101,7 +1087,7 @@ export class BranchPopup {
     const remoteBranches = branches.filter((b) => b.type === 'remote');
     const currentBranchName = repo.head?.name?.replace('refs/heads/', '');
 
-    const recentBranchNames = this._readRecentMap()[repo.rootUri.fsPath] ?? [];
+    const recentBranchNames = recentBranchesForRepo(this._readRecentMap(), repo.rootUri.fsPath);
 
     const quickPick = vscode.window.createQuickPick<IBranchQuickPickItem>();
     quickPick.title = 'Git Branches';

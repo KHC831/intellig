@@ -22,6 +22,7 @@ import { mergeWindowStyles } from './mergeWindowHtml';
 import { buildCodiconFontFaceStyles } from '../../git-core/gitToolWindow/provider/codiconFontStyles';
 import { detectEol, normalizeToLf, restoreEol } from './mergeWindowText';
 import { loadPersisted, savePersisted, type PersistedSlot } from '../../utils/persistedState';
+import { canonicalRepoRootPath, legacyRootSpellings } from '../../utils/normalizeRepoPath';
 
 /** "1 change and 2 conflicts" — zero parts drop out; never empty for a real confirm. */
 export function unprocessedPhrase(changes: number, conflicts: number): string {
@@ -175,8 +176,15 @@ export class MergeWindowPanel extends BaseWebviewPanel<MergeWindowOutbound> {
   }
 
   private get _unsavedResultSlot(): PersistedSlot<IUnsavedMergeResult> {
+    // Key by canonical root (#95); legacyKeys reach an unsaved result
+    // saved under the pre-canonical uppercase-drive spelling, so
+    // in-progress merge work survives the upgrade.
+    const canonicalRoot = canonicalRepoRootPath(this._opts.repository.rootUri.fsPath);
     return {
-      key: `intellig.mergeWindow.unsavedResult:${this._opts.repository.rootUri.fsPath}:${this._opts.relPath}`,
+      key: `intellig.mergeWindow.unsavedResult:${canonicalRoot}:${this._opts.relPath}`,
+      legacyKeys: legacyRootSpellings(canonicalRoot).map(
+        (spelling) => `intellig.mergeWindow.unsavedResult:${spelling}:${this._opts.relPath}`
+      ),
       version: 2,
       validate: (raw): IUnsavedMergeResult | undefined => {
         if (typeof raw !== 'object' || raw === null) {

@@ -13,8 +13,10 @@ import * as assert from 'assert';
 import { Uri } from '../../mocks/vscode';
 import {
   canonicalRepoRootPath,
+  legacyRootSpellings,
   normalizeRepoPath,
   normalizeRepoPathString,
+  sameRepoRoot,
 } from '../../../src/utils/normalizeRepoPath';
 
 describe('normalizeRepoPath', () => {
@@ -112,5 +114,44 @@ describe('canonicalRepoRootPath adversarial inputs (CodeQL ReDoS)', () => {
     // with no share is not a repo root, and win32.normalize renders it
     // as the rooted path \Server.
     assert.strictEqual(canonicalRepoRootPath('\\\\Server'), '\\Server');
+  });
+});
+
+describe('sameRepoRoot', () => {
+  it('matches drive-letter case and slash flavor variants', () => {
+    assert.strictEqual(sameRepoRoot('D:\\repo', 'd:\\repo'), true);
+    assert.strictEqual(sameRepoRoot('D:/repo', 'd:\\repo'), true);
+    assert.strictEqual(sameRepoRoot('D:\\repo\\', 'd:\\repo'), true);
+  });
+
+  it('matches UNC server/share case variants', () => {
+    assert.strictEqual(sameRepoRoot('\\\\Server\\Share\\repo', '\\\\server\\share\\repo'), true);
+  });
+
+  it('keeps path-body case significant', () => {
+    assert.strictEqual(sameRepoRoot('D:\\Repo', 'd:\\repo'), false);
+    assert.strictEqual(sameRepoRoot('/work/Repo', '/work/repo'), false);
+  });
+
+  it('distinguishes different roots and the empty bucket', () => {
+    assert.strictEqual(sameRepoRoot('d:\\repo', 'd:\\other'), false);
+    assert.strictEqual(sameRepoRoot('', ''), true);
+    assert.strictEqual(sameRepoRoot('', 'd:\\repo'), false);
+  });
+});
+
+describe('legacyRootSpellings', () => {
+  it('returns the uppercase-drive spelling for a canonical drive root', () => {
+    assert.deepStrictEqual(legacyRootSpellings('d:\\repo'), ['D:\\repo']);
+  });
+
+  it('returns the lowercase-drive spelling for an uppercase root', () => {
+    assert.deepStrictEqual(legacyRootSpellings('D:\\repo'), ['d:\\repo']);
+  });
+
+  it('returns nothing for POSIX and UNC roots (no derivable legacy spelling)', () => {
+    assert.deepStrictEqual(legacyRootSpellings('/work/repo'), []);
+    assert.deepStrictEqual(legacyRootSpellings('\\\\server\\share\\repo'), []);
+    assert.deepStrictEqual(legacyRootSpellings(''), []);
   });
 });
