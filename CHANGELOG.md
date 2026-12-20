@@ -10,6 +10,15 @@ Changes between releases land here. At release time, this section is
 renamed to the new version (e.g. `## [0.2.0] - YYYY-MM-DD`) and a
 fresh empty `[Unreleased]` block is added on top.
 
+## [0.5.13] - 2026-12-20
+
+### Fixed
+
+- On Windows, every commit in the Log could display twice when the
+  repository root's drive letter differed in case between git and
+  VS Code.
+- Various bug fixes from dependency updates.
+
 ## [0.5.12] - 2026-10-15
 
 ### Changed
