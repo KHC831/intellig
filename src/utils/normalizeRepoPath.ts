@@ -26,6 +26,7 @@
  *     treat `/Repo` and `/repo` as distinct directories, so lowercasing
  *     the whole path would wrongly merge them.
  */
+import * as path from 'path';
 import type * as vscode from 'vscode';
 
 /** Normalize a repository root path string to its canonical identity form. */
@@ -55,4 +56,111 @@ export function normalizeRepoPathString(fsPath: string): string {
 /** Normalize a repository root `Uri` to its canonical identity form. */
 export function normalizeRepoPath(uri: vscode.Uri): string {
   return normalizeRepoPathString(uri.fsPath);
+}
+
+/**
+ * True when `p` is spelled as a Windows absolute path (drive-letter,
+ * UNC, or extended-length form), regardless of the host OS. Lets path
+ * math pick `path.win32` semantics for Windows spellings even when the
+ * code (or a unit test) runs on POSIX.
+ */
+export function isWindowsPathSpelling(p: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(p) || /^[\\/]{2}[^\\/]/.test(p);
+}
+
+/**
+ * Canonical FS spelling of a repository root (#95) — the form
+ * GitService keys its registry/watchers/caches by and stores in
+ * `rootUri`, so every source spelling of the same repo agrees.
+ *
+ * Unlike {@link normalizeRepoPathString} (a comparison key with
+ * forward slashes), the result is a valid filesystem path in the
+ * spelling VS Code itself produces: lowercase drive letter,
+ * backslash separators, no trailing separator (except a drive root).
+ * Collapses drive-letter case, slash flavor, redundant/mixed
+ * separators, dot segments, UNC server/share case, and
+ * extended-length (`\\?\`) prefixes. Path-body case is preserved
+ * (L14: only the drive letter folds — git and VS Code both preserve
+ * body case, so sources never disagree there). POSIX paths only lose
+ * trailing slashes; case and backslashes are significant there.
+ * Drive-relative paths (`C:repo`) pass through untouched: they are
+ * not the drive-absolute root.
+ */
+export function canonicalRepoRootPath(rootPath: string): string {
+  if (!rootPath) {
+    return rootPath;
+  }
+  let p = rootPath;
+
+  // Extended-length prefix: `\\?\C:\repo` / `\\?\UNC\Server\Share\repo`
+  // name the same directories as their plain spellings.
+  const extended = /^[\\/]{2}\?[\\/](.*)$/.exec(p);
+  if (extended) {
+    const rest = extended[1];
+    p = /^UNC[\\/]/i.test(rest) ? '\\\\' + rest.slice(4) : rest;
+  }
+
+  if (/^[A-Za-z]:[\\/]/.test(p)) {
+    let win = path.win32.normalize(p.replace(/\//g, '\\'));
+    // win32.normalize keeps a trailing separator; strip it (drive
+    // root `c:\` keeps its separator — it IS the root).
+    if (win.length > 3 && win.endsWith('\\')) {
+      win = win.slice(0, -1);
+    }
+    return win[0].toLowerCase() + win.slice(1);
+  }
+
+  if (/^[\\/]{2}[^\\/]/.test(p)) {
+    // UNC: server and share are case-insensitive; the body is not folded.
+    let win = path.win32.normalize(p.replace(/\//g, '\\'));
+    if (win.length > 2 && win.endsWith('\\')) {
+      win = win.slice(0, -1);
+    }
+    const unc = /^\\\\([^\\]+)\\([^\\]+)(.*)$/.exec(win);
+    if (unc) {
+      return '\\\\' + unc[1].toLowerCase() + '\\' + unc[2].toLowerCase() + unc[3];
+    }
+    return win;
+  }
+
+  // POSIX: strip trailing slashes, never reducing a bare root to ''.
+  if (p.length > 1) {
+    p = p.replace(/\/+$/, '') || '/';
+  }
+  return p;
+}
+
+/**
+ * Deepest-ancestor owner of `filePath` among `roots`, returning the
+ * winning root spelling as supplied, or `undefined` when no root
+ * contains the file. Windows-spelled paths compare in canonical root
+ * form (#95: realpath canonicalization is host-spelling math and
+ * would mangle `C:\\repo\\src\\a.ts` on POSIX, and the canonical
+ * lowercase-drive root must match either drive-letter case); other
+ * paths compare through the caller's `canonicalize` (realpath), so a
+ * symlinked path still matches a root git reported as a realpath.
+ * Ties keep the earliest root.
+ */
+export function deepestOwningRepoRoot(
+  filePath: string,
+  roots: readonly string[],
+  canonicalize: (p: string) => string
+): string | undefined {
+  const windowsSpelled = isWindowsPathSpelling(filePath);
+  const target = windowsSpelled ? canonicalRepoRootPath(filePath) : canonicalize(filePath);
+  let best: string | undefined;
+  let bestLen = -1;
+  for (const rootFsPath of roots) {
+    const root =
+      windowsSpelled || isWindowsPathSpelling(rootFsPath)
+        ? canonicalRepoRootPath(rootFsPath)
+        : canonicalize(rootFsPath);
+    const sep = isWindowsPathSpelling(root) ? '\\' : path.sep;
+    const prefix = root.endsWith(sep) ? root : root + sep;
+    if ((target === root || target.startsWith(prefix)) && root.length > bestLen) {
+      best = rootFsPath;
+      bestLen = root.length;
+    }
+  }
+  return best;
 }
