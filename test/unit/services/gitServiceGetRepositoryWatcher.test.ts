@@ -24,6 +24,7 @@ import { GitService } from '../../../src/git-core/GitService';
 import { GitError, SpawnFailedError } from '../../../src/git-core/errors';
 import type { IRepository } from '../../../src/git-core/interfaces/IGitService';
 import { Uri } from '../../mocks/vscode';
+import { canonicalRepoRootPath } from '../../../src/utils/normalizeRepoPath';
 
 class StubGitCli {
   async exec(): Promise<{ exitCode: number; stdout: string; stderr: string; combined: string }> {
@@ -76,7 +77,8 @@ describe('GitService.getRepository announces + watches a lazily-discovered repo'
   }
 
   function hasWatcher(rootPath: string): boolean {
-    return watcherMap().has(rootPath);
+    // Watcher map is keyed by canonical root spelling (#95).
+    return watcherMap().has(canonicalRepoRootPath(rootPath));
   }
 
   it('fires onDidChangeRepository the first time a repo is reached via getRepository', async () => {
@@ -91,7 +93,11 @@ describe('GitService.getRepository announces + watches a lazily-discovered repo'
       1,
       'onDidChangeRepository must fire once on first discovery'
     );
-    assert.strictEqual(announced[0]?.rootUri.fsPath, tmpRoot, 'announces the discovered repo');
+    assert.strictEqual(
+      announced[0]?.rootUri.fsPath,
+      canonicalRepoRootPath(tmpRoot),
+      'announces the discovered repo'
+    );
   });
 
   it('installs a .git/ file watcher for a lazily-discovered repo', async () => {
@@ -127,7 +133,7 @@ describe('GitService.getRepository announces + watches a lazily-discovered repo'
 
     const announced: IRepository[] = [];
     gitService.onDidChangeRepository((r) => announced.push(r));
-    const watcherBefore = watcherMap().get(tmpRoot);
+    const watcherBefore = watcherMap().get(canonicalRepoRootPath(tmpRoot));
 
     await gitService.reloadRepository(repo);
 
@@ -138,7 +144,7 @@ describe('GitService.getRepository announces + watches a lazily-discovered repo'
     );
     assert.strictEqual(watcherMap().size, 1, 'reload must not add a second watcher entry');
     assert.strictEqual(
-      watcherMap().get(tmpRoot),
+      watcherMap().get(canonicalRepoRootPath(tmpRoot)),
       watcherBefore,
       'reload must reuse the existing watcher, not re-install it'
     );

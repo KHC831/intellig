@@ -20,6 +20,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { GitService } from '../../../src/git-core/GitService';
+import { canonicalRepoRootPath } from '../../../src/utils/normalizeRepoPath';
 import { Uri, getCreatedFileSystemWatchers, RelativePattern } from '../../mocks/vscode';
 
 interface WatcherSetupSurface {
@@ -63,7 +64,9 @@ describe('GitService — worktree-aware watcher rooting', () => {
 
     (gitService as unknown as WatcherSetupSurface).setupRepositoryWatcher(root);
 
-    const expected = Uri.file(path.join(root, '.git')).fsPath;
+    // Watchers root at the canonical root spelling (#95): lowercase drive
+    // on Windows, where the temp dir itself is uppercase-drive.
+    const expected = canonicalRepoRootPath(path.join(root, '.git'));
     assert.deepStrictEqual(
       freshWatcherBases(),
       [expected],
@@ -106,7 +109,7 @@ describe('GitService — worktree-aware watcher rooting', () => {
       assert.strictEqual(roots.get(pattern), shared, `${pattern} is shared by every worktree`);
     }
     assert.ok(
-      ![...roots.values()].includes(Uri.file(path.join(root, '.git')).fsPath),
+      ![...roots.values()].includes(canonicalRepoRootPath(path.join(root, '.git'))),
       'nothing is rooted at the .git pointer file'
     );
   });
